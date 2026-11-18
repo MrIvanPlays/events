@@ -85,6 +85,10 @@ public interface EventListener<T extends Event> {
     public static short[] defaultValues() {
       return new short[] {FIRST, NORMAL, LAST};
     }
+
+    private Priority() {
+      throw new IllegalStateException("construction of utility type class");
+    }
   }
 
   /**

@@ -6,6 +6,7 @@ import org.jetbrains.annotations.ApiStatus;
 import org.jetbrains.annotations.NotNull;
 
 @ApiStatus.Internal
+@SuppressWarnings({"rawtypes", "unchecked"}) // it's fine
 final class SequentialContinuationImpl<T extends Event> implements Continuation {
 
   private final CompletableFuture<T> future;

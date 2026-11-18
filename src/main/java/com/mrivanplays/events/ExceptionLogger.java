@@ -27,9 +27,9 @@ public interface ExceptionLogger {
   }
 
   /**
-   * Creates a logger that logs to System.out
+   * Creates a logger that logs to {@code System.out}
    *
-   * <p><b>WARNING:</b> System.out shall not be a proper logging mechanism in your application,
+   * <p><b>WARNING:</b> {@code System.out} shall not be a proper logging mechanism in your application,
    * please use a proper logger implementation.
    *
    * @return new instance of exception logging
