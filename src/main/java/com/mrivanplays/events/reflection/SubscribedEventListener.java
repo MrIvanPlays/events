@@ -4,7 +4,9 @@ import com.mrivanplays.events.Continuation;
 import com.mrivanplays.events.Event;
 import com.mrivanplays.events.EventListener;
 import com.mrivanplays.events.ListenerIdentifier;
-import java.lang.reflect.InvocationTargetException;
+import java.lang.invoke.MethodHandle;
+import java.lang.invoke.MethodHandles;
+import java.lang.invoke.MethodType;
 import java.lang.reflect.Method;
 import java.util.Objects;
 import org.jetbrains.annotations.ApiStatus;
@@ -14,11 +16,24 @@ import org.jetbrains.annotations.NotNull;
 @SuppressWarnings("rawtypes") // its fine
 public class SubscribedEventListener implements EventListener {
 
+  private static final MethodType EVENT_ONLY = MethodType.methodType(void.class, Event.class);
+  private static final MethodType WITH_CONTINUATION =
+      MethodType.methodType(void.class, Event.class, Continuation.class);
+
   private final SubscriptionEventListener listener;
   private final boolean withContinuation;
   private final short priority;
-  private final Method method;
+  private final MethodHandle handle;
 
+  /**
+   * Creates a new listener, wrapping the specified method.
+   *
+   * @param listener the instance to call the method on
+   * @param priority listener priority
+   * @param m the method, which must be accessible (see {@link Method#trySetAccessible()})
+   * @param withContinuation whether the method takes a {@link Continuation} as 2nd parameter
+   * @throws IllegalArgumentException if the method cannot be accessed or bound to the listener
+   */
   @ApiStatus.Internal
   public SubscribedEventListener(
       @NotNull SubscriptionEventListener listener,
@@ -26,9 +41,18 @@ public class SubscribedEventListener implements EventListener {
       @NotNull Method m,
       boolean withContinuation) {
     this.listener = Objects.requireNonNull(listener, "listener");
+    Objects.requireNonNull(m, "method");
     this.priority = priority;
-    this.method = Objects.requireNonNull(m, "method");
     this.withContinuation = withContinuation;
+    try {
+      this.handle =
+          MethodHandles.lookup()
+              .unreflect(m)
+              .bindTo(listener)
+              .asType(withContinuation ? WITH_CONTINUATION : EVENT_ONLY);
+    } catch (IllegalAccessException e) {
+      throw new IllegalArgumentException("Cannot access method " + m, e);
+    }
   }
 
   @Override
@@ -43,17 +67,24 @@ public class SubscribedEventListener implements EventListener {
 
   @Override
   public void onEventFired(@NotNull Event event, @NotNull Continuation continuation) {
-    try {
-      if (withContinuation) {
-        method.invoke(listener, event, continuation);
-      } else {
-        method.invoke(listener, event);
-        continuation.resume();
+    if (withContinuation) {
+      // The method is responsible for resuming. If it throws, the exception is propagated to the
+      // event bus, which knows whether the continuation has already been resumed.
+      try {
+        handle.invokeExact(event, continuation);
+      } catch (RuntimeException | Error e) {
+        throw e;
+      } catch (Throwable e) {
+        throw new RuntimeException(e);
       }
-    } catch (IllegalAccessException e) {
-      throw new RuntimeException("Method became inaccessible", e);
-    } catch (InvocationTargetException e) {
-      throw new RuntimeException("Could not invoke method", e);
+      return;
     }
+    try {
+      handle.invokeExact(event);
+    } catch (Throwable e) {
+      continuation.resumeWithException(e);
+      return;
+    }
+    continuation.resume();
   }
 }

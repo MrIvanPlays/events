@@ -116,10 +116,11 @@ public interface EventListener<T extends Event> {
   default void onEventFired(@NotNull T event, @NotNull Continuation continuation) {
     try {
       this.onEventFired(event);
-      continuation.resume();
     } catch (Exception e) {
       continuation.resumeWithException(e);
+      return;
     }
+    continuation.resume();
   }
 
   /**

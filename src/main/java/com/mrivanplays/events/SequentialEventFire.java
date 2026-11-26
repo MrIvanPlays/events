@@ -1,0 +1,56 @@
+package com.mrivanplays.events;
+
+import java.util.List;
+import java.util.concurrent.CompletableFuture;
+import org.jetbrains.annotations.ApiStatus;
+
+/**
+ * Drives a sequential event fire. Listeners which resume before returning are called in a loop
+ * (not recursively), so the stack depth does not grow with the amount of listeners. When a
+ * listener returns without resuming, the loop stops and is continued by whoever resumes.
+ */
+@ApiStatus.Internal
+@SuppressWarnings({"rawtypes", "unchecked"}) // it's fine
+final class SequentialEventFire<T extends Event> implements Runnable {
+
+  private final CompletableFuture<T> future;
+  private final T event;
+  private final ExceptionLogger logger;
+  private final List<RegisteredEventListener> listeners;
+
+  // Only ever accessed by one thread at a time. Hand-offs between threads happen through the
+  // atomic state of SequentialContinuationImpl, which establishes happens-before.
+  private int next;
+
+  SequentialEventFire(
+      CompletableFuture<T> future,
+      T event,
+      ExceptionLogger logger,
+      List<RegisteredEventListener> listeners) {
+    this.future = future;
+    this.event = event;
+    this.logger = logger;
+    this.listeners = listeners;
+  }
+
+  ExceptionLogger logger() {
+    return logger;
+  }
+
+  @Override
+  public void run() {
+    while (next < listeners.size()) {
+      RegisteredEventListener listener = listeners.get(next++);
+      SequentialContinuationImpl continuation = new SequentialContinuationImpl(this, listener);
+      try {
+        listener.listener().onEventFired(event, continuation);
+      } catch (Throwable e) {
+        continuation.threw(e);
+      }
+      if (continuation.trySuspend()) {
+        return; // listener went asynchronous, its resume will continue this loop
+      }
+    }
+    future.complete(event);
+  }
+}
