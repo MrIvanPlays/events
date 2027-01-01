@@ -7,6 +7,7 @@ Requires Java 25.
 
 ## Installation
 
+<!-- x-release-please-released-start-version -->
 ```xml
 <dependency>
   <groupId>com.mrivanplays</groupId>
@@ -14,6 +15,7 @@ Requires Java 25.
   <version>1.0.1</version>
 </dependency>
 ```
+<!-- x-release-please-released-end -->
 
 ## Usage
 
