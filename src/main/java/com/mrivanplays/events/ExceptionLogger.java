@@ -15,6 +15,7 @@ import java.util.Objects;
 import java.util.logging.Level;
 import java.util.logging.Logger;
 import org.jetbrains.annotations.NotNull;
+import org.jetbrains.annotations.Nullable;
 
 /**
  * Shall represent a simple logger wrapper for the needs of logging exceptions in event calls, when
@@ -31,9 +32,22 @@ public interface ExceptionLogger {
     @NotNull
     static ExceptionLogger from(@NotNull Logger java) {
         Objects.requireNonNull(java, "logger");
-        return e -> {
-            Objects.requireNonNull(e, "exception");
-            java.log(Level.SEVERE, "Exception occurred during event handling", e);
+        return new ExceptionLogger() {
+            @Override
+            public void log(@NotNull Throwable e) {
+                Objects.requireNonNull(e, "exception");
+                java.log(Level.SEVERE, "Exception occurred during event handling", e);
+            }
+
+            @Override
+            public void log(@NotNull Throwable e, @NotNull Event event, @Nullable EventListener<?> listener) {
+                Objects.requireNonNull(e, "exception");
+                java.log(
+                        Level.SEVERE,
+                        e,
+                        () -> "Exception occurred during handling of event "
+                                + event.getClass().getName());
+            }
         };
     }
 
@@ -53,5 +67,24 @@ public interface ExceptionLogger {
         };
     }
 
+    /**
+     * Logs an exception.
+     *
+     * @param e exception to log
+     */
     void log(@NotNull Throwable e);
+
+    /**
+     * Logs an exception which occurred while an event was fired. This is the method called by the
+     * event bus. Override it to make use of the event and the listener; by default it calls {@link
+     * #log(Throwable)}.
+     *
+     * @param e exception to log
+     * @param event the event which was being fired
+     * @param listener the listener which failed, or null if the event fire itself failed, e.g. because
+     *     the bus's executor rejected it
+     */
+    default void log(@NotNull Throwable e, @NotNull Event event, @Nullable EventListener<?> listener) {
+        this.log(e);
+    }
 }

@@ -29,6 +29,7 @@ final class SequentialEventFire<T extends Event> implements Runnable {
     private final T event;
     private final Executor executor;
     private final ExceptionLogger logger;
+    private final long timeoutNanos;
     private final List<RegisteredEventListener> listeners;
 
     // Only ever accessed by one thread at a time. Hand-offs between threads happen through the
@@ -40,20 +41,31 @@ final class SequentialEventFire<T extends Event> implements Runnable {
             T event,
             Executor executor,
             ExceptionLogger logger,
+            long timeoutNanos,
             List<RegisteredEventListener> listeners) {
         this.future = future;
         this.event = event;
         this.executor = executor;
         this.logger = logger;
+        this.timeoutNanos = timeoutNanos;
         this.listeners = listeners;
+    }
+
+    T event() {
+        return event;
     }
 
     ExceptionLogger logger() {
         return logger;
     }
 
+    /** Timeout of suspended continuations, 0 if there is none. */
+    long timeoutNanos() {
+        return timeoutNanos;
+    }
+
     /**
-     * Continues the loop after a suspended listener resumed. The resuming thread may belong to anyone
+     * Continues the loop after a suspended listener resumed or timed out. The resuming thread may belong to anyone
      * (e.g. a database driver), so the remaining listeners are handed back to the executor.
      */
     void continueAfterSuspend() {
@@ -79,6 +91,7 @@ final class SequentialEventFire<T extends Event> implements Runnable {
                 continuation.threw(e);
             }
             if (continuation.trySuspend()) {
+                continuation.startTimeout();
                 return; // listener went asynchronous, its resume will continue this loop
             }
         }

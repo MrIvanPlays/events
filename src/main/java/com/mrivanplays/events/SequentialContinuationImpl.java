@@ -11,6 +11,9 @@
 
 package com.mrivanplays.events;
 
+import java.util.concurrent.ForkJoinPool;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import org.jetbrains.annotations.ApiStatus;
 
@@ -33,9 +36,13 @@ final class SequentialContinuationImpl implements Continuation {
     /** The listener resumed after it returned. */
     private static final int RESUMED_AFTER_SUSPEND = 3;
 
+    /** The listener did not resume in time; the fire loop continued without it. */
+    private static final int TIMED_OUT = 4;
+
     private final SequentialEventFire<?> fire;
     private final RegisteredEventListener<?> listener;
     private final AtomicInteger state = new AtomicInteger(RUNNING);
+    private volatile Future<?> timeout;
 
     SequentialContinuationImpl(SequentialEventFire<?> fire, RegisteredEventListener<?> listener) {
         this.fire = fire;
@@ -67,12 +74,13 @@ final class SequentialContinuationImpl implements Continuation {
                 }
             } else if (current == SUSPENDED) {
                 if (state.compareAndSet(SUSPENDED, RESUMED_AFTER_SUSPEND)) {
+                    cancelTimeout();
                     logFailure(failure);
                     fire.continueAfterSuspend();
                     return;
                 }
             } else {
-                RegisteredEventListener.log(fire.logger(), listener.resumedTwice(failure));
+                log(current == TIMED_OUT ? listener.resumedLate(failure) : listener.resumedTwice(failure));
                 return;
             }
         }
@@ -80,7 +88,36 @@ final class SequentialContinuationImpl implements Continuation {
 
     private void logFailure(Throwable failure) {
         if (failure != null) {
-            RegisteredEventListener.log(fire.logger(), listener.failure(failure));
+            log(listener.failure(failure));
+        }
+    }
+
+    private void log(Throwable e) {
+        RegisteredEventListener.log(fire.logger(), e, fire.event(), listener);
+    }
+
+    /** Called by the fire loop after the continuation was suspended. */
+    void startTimeout() {
+        if (fire.timeoutNanos() == 0) {
+            return;
+        }
+        timeout = ForkJoinPool.commonPool().schedule(this::timeOut, fire.timeoutNanos(), TimeUnit.NANOSECONDS);
+        if (state.get() != SUSPENDED) {
+            cancelTimeout(); // resumed before the timeout was stored
+        }
+    }
+
+    private void cancelTimeout() {
+        Future<?> timeout = this.timeout;
+        if (timeout != null) {
+            timeout.cancel(false);
+        }
+    }
+
+    private void timeOut() {
+        if (state.compareAndSet(SUSPENDED, TIMED_OUT)) {
+            log(listener.timedOut(fire.event(), fire.timeoutNanos()));
+            fire.continueAfterSuspend();
         }
     }
 
@@ -91,7 +128,7 @@ final class SequentialContinuationImpl implements Continuation {
      */
     void threw(Throwable e) {
         state.compareAndSet(RUNNING, RESUMED_WHILE_RUNNING);
-        RegisteredEventListener.log(fire.logger(), listener.failure(e));
+        log(listener.failure(e));
     }
 
     /**

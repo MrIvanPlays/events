@@ -11,12 +11,14 @@
 
 package com.mrivanplays.events;
 
+import java.time.Duration;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.Executor;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.locks.Lock;
 import java.util.concurrent.locks.ReentrantLock;
@@ -52,6 +54,23 @@ public class EventBus {
     }
 
     /**
+     * Create a new asynchronous event bus, which does not wait forever for listeners that never
+     * resume their {@link Continuation}.
+     *
+     * @param async executor to call event listeners on
+     * @param logger exception logger
+     * @param continuationTimeout how long a listener may take to resume its {@link Continuation} after
+     *     it returned. When exceeded, a {@link java.util.concurrent.TimeoutException} is logged and the
+     *     event fire continues without the listener.
+     * @return new event bus instance
+     * @throws IllegalArgumentException if the timeout is not positive
+     */
+    public static EventBus createAsyncEventBus(
+            @NotNull Executor async, @NotNull ExceptionLogger logger, @NotNull Duration continuationTimeout) {
+        return new EventBus(async, logger, Objects.requireNonNull(continuationTimeout, "continuationTimeout"));
+    }
+
+    /**
      * Creates a new synchronous event bus. Listeners are called on the thread firing the event, even
      * when fired via {@link #fireParallel(Event)}.
      *
@@ -62,6 +81,23 @@ public class EventBus {
         return new EventBus(Runnable::run, logger);
     }
 
+    /**
+     * Creates a new synchronous event bus, which does not wait forever for listeners that never
+     * resume their {@link Continuation}. Listeners are called on the thread firing the event, except
+     * for the ones following a listener that timed out: these are called on a thread of the {@link
+     * java.util.concurrent.ForkJoinPool#commonPool() common pool}.
+     *
+     * @param logger exception logger
+     * @param continuationTimeout how long a listener may take to resume its {@link Continuation} after
+     *     it returned. When exceeded, a {@link java.util.concurrent.TimeoutException} is logged and the
+     *     event fire continues without the listener.
+     * @return new event bus instance
+     * @throws IllegalArgumentException if the timeout is not positive
+     */
+    public static EventBus createSyncEventBus(@NotNull ExceptionLogger logger, @NotNull Duration continuationTimeout) {
+        return new EventBus(Runnable::run, logger, Objects.requireNonNull(continuationTimeout, "continuationTimeout"));
+    }
+
     private final Lock listenersLock = new ReentrantLock();
 
     // only modified with the lock held
@@ -69,10 +105,25 @@ public class EventBus {
 
     private final Executor async;
     private final ExceptionLogger logger;
+    private final long timeoutNanos; // 0 if there is no timeout
 
     protected EventBus(@NotNull Executor async, @NotNull ExceptionLogger logger) {
+        this(async, logger, null);
+    }
+
+    protected EventBus(
+            @NotNull Executor async, @NotNull ExceptionLogger logger, @Nullable Duration continuationTimeout) {
         this.async = Objects.requireNonNull(async, "async");
         this.logger = Objects.requireNonNull(logger, "logger");
+        if (continuationTimeout == null) {
+            this.timeoutNanos = 0;
+            return;
+        }
+        if (!continuationTimeout.isPositive()) {
+            throw new IllegalArgumentException("continuationTimeout must be positive, got " + continuationTimeout);
+        }
+        // convert saturates on overflow, the division leaves room for adding the current time
+        this.timeoutNanos = Math.min(TimeUnit.NANOSECONDS.convert(continuationTimeout), Long.MAX_VALUE / 2);
     }
 
     /**
@@ -234,7 +285,7 @@ public class EventBus {
     public <T extends Event> void fireAndForget(@NotNull T event) {
         this.fire(event).whenComplete((_, e) -> {
             if (e != null) {
-                RegisteredEventListener.log(logger, e);
+                RegisteredEventListener.log(logger, e, event, null);
             }
         });
     }
@@ -261,7 +312,7 @@ public class EventBus {
         }
         CompletableFuture<T> ret = new CompletableFuture<>();
         try {
-            async.execute(new SequentialEventFire<>(ret, event, async, logger, eventListeners));
+            async.execute(new SequentialEventFire<>(ret, event, async, logger, timeoutNanos, eventListeners));
         } catch (Throwable e) {
             ret.completeExceptionally(e);
         }
@@ -312,7 +363,8 @@ public class EventBus {
     private <T extends Event> void dispatchParallel(
             T event, List<RegisteredEventListener> eventListeners, Runnable onListenerDone) {
         for (RegisteredEventListener listener : eventListeners) {
-            ParallelContinuationImpl continuation = new ParallelContinuationImpl(listener, logger, onListenerDone);
+            ParallelContinuationImpl continuation =
+                    new ParallelContinuationImpl(listener, event, logger, timeoutNanos, onListenerDone);
             try {
                 async.execute(() -> {
                     try {
@@ -320,6 +372,7 @@ public class EventBus {
                     } catch (Throwable e) {
                         continuation.threw(e);
                     }
+                    continuation.startTimeout();
                 });
             } catch (Throwable e) {
                 continuation.threw(e); // executor rejected the task

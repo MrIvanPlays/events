@@ -11,6 +11,8 @@
 
 package com.mrivanplays.events;
 
+import java.time.Duration;
+import java.util.concurrent.TimeoutException;
 import org.jetbrains.annotations.ApiStatus;
 
 /**
@@ -47,14 +49,43 @@ public record RegisteredEventListener<T extends Event>(EventListener<T> listener
     }
 
     /**
+     * Creates the exception logged when this listener does not resume its continuation in time.
+     *
+     * @param event the fired event
+     * @param timeoutNanos the exceeded timeout
+     * @return exception to log
+     */
+    TimeoutException timedOut(Event event, long timeoutNanos) {
+        return new TimeoutException("Listener for identifier '" + listener.identifier()
+                + "' did not resume its continuation of event "
+                + event.getClass().getName() + " within " + Duration.ofNanos(timeoutNanos)
+                + ", continuing without it");
+    }
+
+    /**
+     * Creates the exception logged when this listener resumes its continuation after it timed out.
+     *
+     * @param cause the failure passed to the late resume, may be null
+     * @return exception to log
+     */
+    IllegalStateException resumedLate(Throwable cause) {
+        return new IllegalStateException(
+                "Continuation of listener for identifier '" + listener.identifier()
+                        + "' was resumed after it timed out",
+                cause);
+    }
+
+    /**
      * Logs the passed exception, making sure a failing logger can never break an event fire.
      *
      * @param logger logger to log to
      * @param e exception to log
+     * @param event the fired event
+     * @param listener the failed listener, may be null
      */
-    static void log(ExceptionLogger logger, Throwable e) {
+    static void log(ExceptionLogger logger, Throwable e, Event event, RegisteredEventListener<?> listener) {
         try {
-            logger.log(e);
+            logger.log(e, event, listener == null ? null : listener.listener());
         } catch (Throwable loggerFailure) {
             loggerFailure.addSuppressed(e);
             loggerFailure.printStackTrace();

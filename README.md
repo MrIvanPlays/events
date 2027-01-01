@@ -27,6 +27,9 @@ EventBus bus = EventBus.createSyncEventBus(ExceptionLogger.from(logger));
 
 // listeners are called on the given executor
 EventBus bus = EventBus.createAsyncEventBus(executor, ExceptionLogger.from(logger));
+
+// continue without listeners that do not resume their continuation within 10 seconds
+EventBus bus = EventBus.createAsyncEventBus(executor, ExceptionLogger.from(logger), Duration.ofSeconds(10));
 ```
 
 ### Events and listeners
@@ -112,13 +115,17 @@ bus.fireParallelAndForget(event);
 - **Listeners are matched by the exact event class.** A listener for `BaseEvent` is not called when
   a subclass of `BaseEvent` is fired.
 - **A `Continuation` must be resumed exactly once.** If it is never resumed, the event fire never
-  completes. Additional resumes are ignored and logged.
+  completes, unless the bus has a continuation timeout. Additional resumes are ignored and logged.
+- **The continuation timeout starts when the listener returns.** When it is exceeded, a
+  `TimeoutException` is logged and the fire continues; a later resume is ignored and logged. A
+  listener that blocks its thread is not interrupted.
 - **Listeners run on the bus's executor.** On an async bus this also holds after a listener resumes
   from another thread. A sync bus has no threads of its own, so there the remaining listeners run on
   the thread that called `resume()`.
 - **Exceptions never stop an event fire.** Exceptions thrown by listeners, and exceptions passed to
   `resumeWithException`, are logged to the bus's `ExceptionLogger` and the fire continues with the
-  next listener.
+  next listener. To find out which event and listener failed, override
+  `ExceptionLogger#log(Throwable, Event, EventListener)`.
 
 ## Building
 

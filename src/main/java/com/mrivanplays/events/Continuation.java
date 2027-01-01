@@ -13,7 +13,8 @@ package com.mrivanplays.events;
 
 /**
  * Represents a continuation of an event fire. {@link #resume()} shall always be called in order to
- * call the next listener in queue. If not called, event fire would hang.
+ * call the next listener in queue. If not called, the event fire hangs, unless the
+ * {@link EventBus} was created with a continuation timeout.
  */
 public sealed interface Continuation permits SequentialContinuationImpl, ParallelContinuationImpl {
 
