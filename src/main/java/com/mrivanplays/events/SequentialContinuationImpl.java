@@ -27,7 +27,7 @@ final class SequentialContinuationImpl implements Continuation {
     /** The listener resumed before returning; the fire loop continues on its own. */
     private static final int RESUMED_WHILE_RUNNING = 1;
 
-    /** The listener returned without resuming; whoever resumes continues the fire loop. */
+    /** The listener returned without resuming; its resume continues the fire loop. */
     private static final int SUSPENDED = 2;
 
     /** The listener resumed after it returned. */
@@ -68,7 +68,7 @@ final class SequentialContinuationImpl implements Continuation {
             } else if (current == SUSPENDED) {
                 if (state.compareAndSet(SUSPENDED, RESUMED_AFTER_SUSPEND)) {
                     logFailure(failure);
-                    fire.run(); // continue the fire loop on the resuming thread
+                    fire.continueAfterSuspend();
                     return;
                 }
             } else {

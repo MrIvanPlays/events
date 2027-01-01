@@ -11,22 +11,18 @@
 
 package com.mrivanplays.events;
 
-import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
-import java.util.Set;
-import java.util.SortedSet;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.ConcurrentSkipListSet;
 import java.util.concurrent.Executor;
 import java.util.concurrent.atomic.AtomicInteger;
-import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.locks.Lock;
 import java.util.concurrent.locks.ReentrantLock;
 import java.util.function.BiConsumer;
 import java.util.function.Consumer;
+import java.util.function.Predicate;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
@@ -67,8 +63,10 @@ public class EventBus {
     }
 
     private final Lock listenersLock = new ReentrantLock();
-    private final AtomicLong registrationSequence = new AtomicLong();
-    private final Map<Class<? extends Event>, SortedSet<RegisteredEventListener>> listeners = new ConcurrentHashMap<>();
+
+    // only modified with the lock held
+    private final Map<Class<? extends Event>, RegisteredListeners> listeners = new ConcurrentHashMap<>();
+
     private final Executor async;
     private final ExceptionLogger logger;
 
@@ -154,13 +152,9 @@ public class EventBus {
         Objects.requireNonNull(listener.identifier(), "listener identifier");
         listenersLock.lock();
         try {
-            SortedSet<RegisteredEventListener> eventListeners = this.listeners.computeIfAbsent(
-                    eventClass,
-                    _ -> new ConcurrentSkipListSet<>(Comparator.comparing(
-                                    (RegisteredEventListener l) -> l.listener().priority())
-                            .reversed()
-                            .thenComparingLong(RegisteredEventListener::registrationSequence)));
-            eventListeners.add(new RegisteredEventListener<>(listener, registrationSequence.incrementAndGet()));
+            this.listeners
+                    .computeIfAbsent(eventClass, _ -> new RegisteredListeners())
+                    .add(new RegisteredEventListener<>(listener, listener.priority()));
         } finally {
             listenersLock.unlock();
         }
@@ -194,20 +188,10 @@ public class EventBus {
         Objects.requireNonNull(eventClass, "eventClass");
         listenersLock.lock();
         try {
-            SortedSet<RegisteredEventListener> eventListeners = this.listeners.get(eventClass);
-            if (eventListeners == null) {
-                return;
-            }
-            eventListeners.removeIf(listener -> {
-                boolean identifierMatches = listener.listener().identifier().matches(identifier);
-                if (identifierMatches && priority != null) {
-                    return listener.listener().priority() == priority;
-                }
-                return identifierMatches;
-            });
-            if (eventListeners.isEmpty()) {
-                this.listeners.remove(eventClass, eventListeners);
-            }
+            this.removeListeners(
+                    eventClass,
+                    registered -> registered.listener().identifier().matches(identifier)
+                            && (priority == null || registered.priority() == priority));
         } finally {
             listenersLock.unlock();
         }
@@ -222,13 +206,21 @@ public class EventBus {
         Objects.requireNonNull(identifier, "identifier");
         listenersLock.lock();
         try {
-            for (Set<RegisteredEventListener> eventListeners : this.listeners.values()) {
-                eventListeners.removeIf(
-                        listener -> listener.listener().identifier().matches(identifier));
+            for (Class<? extends Event> eventClass : this.listeners.keySet()) {
+                this.removeListeners(
+                        eventClass,
+                        registered -> registered.listener().identifier().matches(identifier));
             }
-            this.listeners.values().removeIf(Set::isEmpty);
         } finally {
             listenersLock.unlock();
+        }
+    }
+
+    /** Must be called with the {@link #listenersLock} held. */
+    private void removeListeners(Class<? extends Event> eventClass, Predicate<RegisteredEventListener> filter) {
+        RegisteredListeners eventListeners = this.listeners.get(eventClass);
+        if (eventListeners != null && eventListeners.removeIf(filter)) {
+            this.listeners.remove(eventClass);
         }
     }
 
@@ -250,9 +242,14 @@ public class EventBus {
     /**
      * Calls all the listeners for the inputted {@code event}, one after another, in priority order.
      *
+     * <p>All listeners are called on the bus's executor, including the ones following a listener that
+     * resumed its {@link Continuation} from another thread. As a synchronous event bus has no threads
+     * of its own, there the following listeners are called on the thread which resumed.
+     *
      * @param event event to call
      * @return future, completed with the event, after all listeners have been called. Completed
-     *     exceptionally only if the bus's executor rejects the event fire.
+     *     exceptionally only if the bus's executor rejects the event fire, or rejects continuing it
+     *     after an asynchronous resume, in which case the remaining listeners are not called.
      * @param <T> event
      */
     @NotNull
@@ -264,7 +261,7 @@ public class EventBus {
         }
         CompletableFuture<T> ret = new CompletableFuture<>();
         try {
-            async.execute(new SequentialEventFire<>(ret, event, logger, eventListeners));
+            async.execute(new SequentialEventFire<>(ret, event, async, logger, eventListeners));
         } catch (Throwable e) {
             ret.completeExceptionally(e);
         }
@@ -331,7 +328,7 @@ public class EventBus {
     }
 
     private List<RegisteredEventListener> snapshotListeners(Event event) {
-        SortedSet<RegisteredEventListener> eventListeners = this.listeners.get(event.getClass());
-        return eventListeners == null ? List.of() : List.copyOf(eventListeners);
+        RegisteredListeners eventListeners = this.listeners.get(event.getClass());
+        return eventListeners == null ? List.of() : eventListeners.snapshot();
     }
 }

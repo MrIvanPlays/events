@@ -50,5 +50,10 @@ public interface ResultedEvent<R> extends Event {
         public boolean allowed() {
             return allowed;
         }
+
+        @Override
+        public String toString() {
+            return allowed ? "ALLOWED" : "DENIED";
+        }
     }
 }

@@ -13,8 +13,15 @@ package com.mrivanplays.events;
 
 import org.jetbrains.annotations.ApiStatus;
 
+/**
+ * A listener registered to an event bus.
+ *
+ * @param listener the listener
+ * @param priority priority of the listener at the time it was registered
+ * @param <T> event type
+ */
 @ApiStatus.Internal
-public record RegisteredEventListener<T extends Event>(EventListener<T> listener, long registrationSequence) {
+public record RegisteredEventListener<T extends Event>(EventListener<T> listener, short priority) {
 
     /**
      * Wraps a failure of this listener into an exception describing which listener failed.

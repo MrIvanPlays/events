@@ -13,12 +13,13 @@ package com.mrivanplays.events;
 
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.Executor;
 import org.jetbrains.annotations.ApiStatus;
 
 /**
  * Drives a sequential event fire. Listeners which resume before returning are called in a loop
  * (not recursively), so the stack depth does not grow with the amount of listeners. When a
- * listener returns without resuming, the loop stops and is continued by whoever resumes.
+ * listener returns without resuming, the loop stops and its resume continues it on the bus's executor.
  */
 @ApiStatus.Internal
 @SuppressWarnings({"rawtypes", "unchecked"}) // it's fine
@@ -26,23 +27,45 @@ final class SequentialEventFire<T extends Event> implements Runnable {
 
     private final CompletableFuture<T> future;
     private final T event;
+    private final Executor executor;
     private final ExceptionLogger logger;
     private final List<RegisteredEventListener> listeners;
 
     // Only ever accessed by one thread at a time. Hand-offs between threads happen through the
-    // atomic state of SequentialContinuationImpl, which establishes happens-before.
+    // atomic state of SequentialContinuationImpl and the executor, which establish happens-before.
     private int next;
 
     SequentialEventFire(
-            CompletableFuture<T> future, T event, ExceptionLogger logger, List<RegisteredEventListener> listeners) {
+            CompletableFuture<T> future,
+            T event,
+            Executor executor,
+            ExceptionLogger logger,
+            List<RegisteredEventListener> listeners) {
         this.future = future;
         this.event = event;
+        this.executor = executor;
         this.logger = logger;
         this.listeners = listeners;
     }
 
     ExceptionLogger logger() {
         return logger;
+    }
+
+    /**
+     * Continues the loop after a suspended listener resumed. The resuming thread may belong to anyone
+     * (e.g. a database driver), so the remaining listeners are handed back to the executor.
+     */
+    void continueAfterSuspend() {
+        if (next == listeners.size()) {
+            future.complete(event); // nothing left to call
+            return;
+        }
+        try {
+            executor.execute(this);
+        } catch (Throwable e) {
+            future.completeExceptionally(e);
+        }
     }
 
     @Override

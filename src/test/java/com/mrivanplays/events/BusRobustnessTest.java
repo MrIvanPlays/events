@@ -11,8 +11,11 @@
 
 package com.mrivanplays.events;
 
+import java.util.ArrayList;
+import java.util.List;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutionException;
+import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.ScheduledExecutorService;
@@ -195,6 +198,63 @@ public class BusRobustnessTest {
         Assertions.assertFalse(future.isDone());
 
         Assertions.assertEquals(1, await(future).called.get());
+    }
+
+    @Test
+    void asyncResumeContinuesOnBusExecutor() throws Exception {
+        try (ExecutorService busExecutor = Executors.newSingleThreadExecutor(r -> new Thread(r, "bus"))) {
+            EventBus bus = EventBus.createAsyncEventBus(busExecutor, new CatchExceptionLogger());
+            AtomicReference<String> thread = new AtomicReference<>();
+            bus.registerListener(ID, TestEvent.class, EventListener.Priority.FIRST, (e, c) -> {
+                executor.schedule(c::resume, 50, TimeUnit.MILLISECONDS);
+            });
+            bus.registerListener(
+                    ID,
+                    TestEvent.class,
+                    (TestEvent e) -> thread.set(Thread.currentThread().getName()));
+
+            await(bus.fire(new TestEvent()));
+
+            Assertions.assertEquals("bus", thread.get());
+        }
+    }
+
+    @Test
+    void rejectedContinuationCompletesExceptionally() throws Exception {
+        AtomicReference<Continuation> suspended = new AtomicReference<>();
+        ExecutorService busExecutor = Executors.newSingleThreadExecutor();
+        EventBus bus = EventBus.createAsyncEventBus(busExecutor, new CatchExceptionLogger());
+        bus.registerListener(ID, TestEvent.class, EventListener.Priority.FIRST, (e, c) -> suspended.set(c));
+        bus.registerListener(ID, TestEvent.class, (TestEvent e) -> e.called.incrementAndGet());
+
+        TestEvent event = new TestEvent();
+        CompletableFuture<TestEvent> future = bus.fire(event);
+        busExecutor.shutdown();
+        Assertions.assertTrue(busExecutor.awaitTermination(5, TimeUnit.SECONDS));
+        suspended.get().resume();
+
+        ExecutionException e = Assertions.assertThrows(ExecutionException.class, () -> await(future));
+        Assertions.assertInstanceOf(RejectedExecutionException.class, e.getCause());
+        Assertions.assertEquals(0, event.called.get());
+    }
+
+    @Test
+    void callOrderIsPriorityThenRegistration() throws Exception {
+        EventBus bus = EventBus.createSyncEventBus(new CatchExceptionLogger());
+        List<String> calls = new ArrayList<>();
+        short[] priorities = {0, 64, 32, 64, 0, 32};
+        for (int i = 0; i < priorities.length; i++) {
+            String name = priorities[i] + "#" + i;
+            bus.registerListener(ID, TestEvent.class, priorities[i], (TestEvent e) -> calls.add(name));
+        }
+
+        await(bus.fire(new TestEvent()));
+        Assertions.assertEquals(List.of("64#1", "64#3", "32#2", "32#5", "0#0", "0#4"), calls);
+
+        calls.clear();
+        bus.unregisterListener(ID, TestEvent.class, (short) 32);
+        await(bus.fire(new TestEvent()));
+        Assertions.assertEquals(List.of("64#1", "64#3", "0#0", "0#4"), calls);
     }
 
     @Test

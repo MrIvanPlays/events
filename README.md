@@ -81,7 +81,15 @@ SubscribedEventListenerBakery.registerListeners(bus, new MyListener());
 ```
 
 Annotated methods in superclasses are registered as well. When using the Java module system, the
-listener's package must be opened to this library.
+listener's package must be opened to this library:
+
+```java
+module my.app {
+  requires com.mrivanplays.events;
+
+  opens my.app.listeners to com.mrivanplays.events;
+}
+```
 
 ### Firing events
 
@@ -103,6 +111,9 @@ bus.fireParallelAndForget(event);
   a subclass of `BaseEvent` is fired.
 - **A `Continuation` must be resumed exactly once.** If it is never resumed, the event fire never
   completes. Additional resumes are ignored and logged.
+- **Listeners run on the bus's executor.** On an async bus this also holds after a listener resumes
+  from another thread. A sync bus has no threads of its own, so there the remaining listeners run on
+  the thread that called `resume()`.
 - **Exceptions never stop an event fire.** Exceptions thrown by listeners, and exceptions passed to
   `resumeWithException`, are logged to the bus's `ExceptionLogger` and the fire continues with the
   next listener.
