@@ -1,3 +1,14 @@
+/*
+ * Copyright (c) 2027 Ivan Pekov and Contributors
+ *
+ * This file is part of events.
+ *
+ * Licensed under the MIT License.
+ * See the LICENSE file in the project root for details.
+ *
+ * SPDX-License-Identifier: MIT
+ */
+
 package com.mrivanplays.events;
 
 import com.mrivanplays.events.reflection.Subscribe;
@@ -21,70 +32,71 @@ import org.junit.jupiter.api.Test;
 */
 public class AsyncEventTest {
 
-  static CountDownLatch latch = new CountDownLatch(3);
-  static AtomicBoolean cancelled = new AtomicBoolean(true);
-  static ScheduledExecutorService executor = Executors.newScheduledThreadPool(2);
-  static EventBus bus = EventBus.createAsyncEventBus(executor, new CatchExceptionLogger());
+    static CountDownLatch latch = new CountDownLatch(3);
+    static AtomicBoolean cancelled = new AtomicBoolean(true);
+    static ScheduledExecutorService executor = Executors.newScheduledThreadPool(2);
+    static EventBus bus = EventBus.createAsyncEventBus(executor, new CatchExceptionLogger());
 
-  public static class Listener implements SubscriptionEventListener {
+    public static class Listener implements SubscriptionEventListener {
 
-    @Subscribe
-    private void asyncResult(TestResultedEvent event, Continuation continuation) {
-      executor.schedule(
-          () -> {
-            event.setResult(ResultedEvent.GenericResult.DENIED);
-            continuation.resume();
-          },
-          100,
-          TimeUnit.MILLISECONDS);
+        @Subscribe
+        private void asyncResult(TestResultedEvent event, Continuation continuation) {
+            executor.schedule(
+                    () -> {
+                        event.setResult(ResultedEvent.GenericResult.DENIED);
+                        continuation.resume();
+                    },
+                    100,
+                    TimeUnit.MILLISECONDS);
+        }
+
+        @Subscribe
+        private void onEvent(TestEvent event, Continuation continuation) {
+            executor.schedule(
+                    () -> {
+                        latch.countDown();
+                        continuation.resume();
+                    },
+                    500,
+                    TimeUnit.MILLISECONDS);
+        }
+
+        @Subscribe
+        private void onEventLast(TestEvent event, Continuation continuation) {
+            executor.submit(() -> {
+                latch.countDown();
+                continuation.resume();
+            });
+        }
+
+        @Override
+        public boolean matches(ListenerIdentifier other) {
+            return other instanceof Listener;
+        }
     }
 
-    @Subscribe
-    private void onEvent(TestEvent event, Continuation continuation) {
-      executor.schedule(
-          () -> {
-            latch.countDown();
-            continuation.resume();
-          },
-          500,
-          TimeUnit.MILLISECONDS);
+    @BeforeAll
+    static void init() {
+        SubscribedEventListenerBakery.registerListeners(bus, new AsyncEventTest.Listener());
     }
 
-    @Subscribe
-    private void onEventLast(TestEvent event, Continuation continuation) {
-      executor.submit(() -> {
-        latch.countDown();
-        continuation.resume();
-      });
+    @Test
+    void testFireAsynchronousEvent() throws Exception {
+        bus.fire(new TestEvent()).whenComplete((e, _) -> latch.countDown());
+        latch.await(2, TimeUnit.SECONDS);
+        Assertions.assertEquals(0, latch.getCount());
     }
 
-    @Override
-    public boolean matches(ListenerIdentifier other) {
-      return other instanceof Listener;
+    @Test
+    void testFireAsyncResultedEvent() throws Exception {
+        bus.fire(new TestResultedEvent())
+                .whenComplete((e, _) -> cancelled.set(e.result().allowed()));
+        Thread.sleep(150);
+        Assertions.assertFalse(cancelled.get());
     }
-  }
 
-  @BeforeAll
-  static void init() {
-    SubscribedEventListenerBakery.registerListeners(bus, new AsyncEventTest.Listener());
-  }
-
-  @Test
-  void testFireAsynchronousEvent() throws Exception {
-    bus.fire(new TestEvent()).whenComplete((e, _) -> latch.countDown());
-    latch.await(2, TimeUnit.SECONDS);
-    Assertions.assertEquals(0, latch.getCount());
-  }
-
-  @Test
-  void testFireAsyncResultedEvent() throws Exception {
-    bus.fire(new TestResultedEvent()).whenComplete((e, _) -> cancelled.set(e.result().allowed()));
-    Thread.sleep(150);
-    Assertions.assertFalse(cancelled.get());
-  }
-
-  @AfterAll
-  static void shutdown() {
-    executor.shutdown();
-  }
+    @AfterAll
+    static void shutdown() {
+        executor.shutdown();
+    }
 }

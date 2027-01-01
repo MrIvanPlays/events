@@ -1,3 +1,14 @@
+/*
+ * Copyright (c) 2027 Ivan Pekov and Contributors
+ *
+ * This file is part of events.
+ *
+ * Licensed under the MIT License.
+ * See the LICENSE file in the project root for details.
+ *
+ * SPDX-License-Identifier: MIT
+ */
+
 package com.mrivanplays.events;
 
 /**
@@ -6,16 +17,16 @@ package com.mrivanplays.events;
  */
 public sealed interface Continuation permits SequentialContinuationImpl, ParallelContinuationImpl {
 
-  /** Resumes the continuation */
-  void resume();
+    /** Resumes the continuation */
+    void resume();
 
-  /** Resumes the continuation after the executed task failed */
-  void resumeWithException(Throwable e);
+    /** Resumes the continuation after the executed task failed */
+    void resumeWithException(Throwable e);
 
-  /**
-   * Returns whether the continuation is a parallel one.
-   *
-   * @return true if parallel, false otherwise
-   */
-  boolean isParallel();
+    /**
+     * Returns whether the continuation is a parallel one.
+     *
+     * @return true if parallel, false otherwise
+     */
+    boolean isParallel();
 }

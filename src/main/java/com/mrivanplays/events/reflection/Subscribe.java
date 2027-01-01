@@ -1,3 +1,14 @@
+/*
+ * Copyright (c) 2027 Ivan Pekov and Contributors
+ *
+ * This file is part of events.
+ *
+ * Licensed under the MIT License.
+ * See the LICENSE file in the project root for details.
+ *
+ * SPDX-License-Identifier: MIT
+ */
+
 package com.mrivanplays.events.reflection;
 
 import com.mrivanplays.events.EventListener;
@@ -17,10 +28,10 @@ import java.lang.annotation.Target;
 @Target(ElementType.METHOD)
 public @interface Subscribe {
 
-  /**
-   * The priority of which the method to be wrapped into a listener.
-   *
-   * @return priority
-   */
-  short priority() default EventListener.Priority.NORMAL;
+    /**
+     * The priority of which the method to be wrapped into a listener.
+     *
+     * @return priority
+     */
+    short priority() default EventListener.Priority.NORMAL;
 }

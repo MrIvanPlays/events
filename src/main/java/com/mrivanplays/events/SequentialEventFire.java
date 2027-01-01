@@ -1,3 +1,14 @@
+/*
+ * Copyright (c) 2027 Ivan Pekov and Contributors
+ *
+ * This file is part of events.
+ *
+ * Licensed under the MIT License.
+ * See the LICENSE file in the project root for details.
+ *
+ * SPDX-License-Identifier: MIT
+ */
+
 package com.mrivanplays.events;
 
 import java.util.List;
@@ -13,44 +24,41 @@ import org.jetbrains.annotations.ApiStatus;
 @SuppressWarnings({"rawtypes", "unchecked"}) // it's fine
 final class SequentialEventFire<T extends Event> implements Runnable {
 
-  private final CompletableFuture<T> future;
-  private final T event;
-  private final ExceptionLogger logger;
-  private final List<RegisteredEventListener> listeners;
+    private final CompletableFuture<T> future;
+    private final T event;
+    private final ExceptionLogger logger;
+    private final List<RegisteredEventListener> listeners;
 
-  // Only ever accessed by one thread at a time. Hand-offs between threads happen through the
-  // atomic state of SequentialContinuationImpl, which establishes happens-before.
-  private int next;
+    // Only ever accessed by one thread at a time. Hand-offs between threads happen through the
+    // atomic state of SequentialContinuationImpl, which establishes happens-before.
+    private int next;
 
-  SequentialEventFire(
-      CompletableFuture<T> future,
-      T event,
-      ExceptionLogger logger,
-      List<RegisteredEventListener> listeners) {
-    this.future = future;
-    this.event = event;
-    this.logger = logger;
-    this.listeners = listeners;
-  }
-
-  ExceptionLogger logger() {
-    return logger;
-  }
-
-  @Override
-  public void run() {
-    while (next < listeners.size()) {
-      RegisteredEventListener listener = listeners.get(next++);
-      SequentialContinuationImpl continuation = new SequentialContinuationImpl(this, listener);
-      try {
-        listener.listener().onEventFired(event, continuation);
-      } catch (Throwable e) {
-        continuation.threw(e);
-      }
-      if (continuation.trySuspend()) {
-        return; // listener went asynchronous, its resume will continue this loop
-      }
+    SequentialEventFire(
+            CompletableFuture<T> future, T event, ExceptionLogger logger, List<RegisteredEventListener> listeners) {
+        this.future = future;
+        this.event = event;
+        this.logger = logger;
+        this.listeners = listeners;
     }
-    future.complete(event);
-  }
+
+    ExceptionLogger logger() {
+        return logger;
+    }
+
+    @Override
+    public void run() {
+        while (next < listeners.size()) {
+            RegisteredEventListener listener = listeners.get(next++);
+            SequentialContinuationImpl continuation = new SequentialContinuationImpl(this, listener);
+            try {
+                listener.listener().onEventFired(event, continuation);
+            } catch (Throwable e) {
+                continuation.threw(e);
+            }
+            if (continuation.trySuspend()) {
+                return; // listener went asynchronous, its resume will continue this loop
+            }
+        }
+        future.complete(event);
+    }
 }
