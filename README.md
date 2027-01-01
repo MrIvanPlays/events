@@ -12,7 +12,7 @@ Requires Java 25.
 <dependency>
   <groupId>com.mrivanplays</groupId>
   <artifactId>events</artifactId>
-  <version>1.0.1</version>
+  <version>1.0.2</version>
 </dependency>
 ```
 <!-- x-release-please-released-end -->
